@@ -161,6 +161,8 @@
         <form id="login-form">
             <label for="name">Gib deinen vollständigen Namen ein:</label>
             <input type="text" id="name" name="name" placeholder="Nachname, Vorname" required autocomplete="off">
+            <label for="kurz">Gib dein Schülerkürzel ein:</label>
+            <input type="text" id="kurz" name="kurz" placeholder="z. B. mustermann" required autocomplete="off">
             <button type="submit">Test starten</button>
         </form>
     </div>
@@ -263,6 +265,7 @@
             e.preventDefault();
 
             const name = document.getElementById('name').value;
+            const kurz = document.getElementById('kurz').value;
             const testContainer = document.getElementById('test-container');
             const loginContainer = document.getElementById('login-container');
 
@@ -289,7 +292,7 @@
                 const response = await fetch('/start-test', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name: name })
+                    body: JSON.stringify({ name: name, kurz: kurz })
                 });
 
                 if (!response.ok) throw new Error("Fehler beim Laden der Fragen.");

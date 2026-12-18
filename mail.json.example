@@ -1,0 +1,11 @@
+{
+  "addr": "barnim-gym.de:587",
+  "host": "barnim-gym.de",
+  "username": "Beispielnutzer",
+  "password": "smtp-passwort",
+  "from": "beispielnutzer@barnim-gym.de",
+  "format": "text",
+  "fragen_datei": "Fragen.txt",
+  "abgaben_datei": "Ergebnisse.jsonl",
+  "csv_datei": "Ergebnisse.csv"
+}

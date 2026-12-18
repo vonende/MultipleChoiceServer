@@ -22,6 +22,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"MultipleChoiceServer/fragen"
 )
 
 // *******************************************
@@ -31,24 +33,25 @@ import (
 // Struktur für die eingehenden POST-Daten (JSON)
 type LoginRequest struct {
 	Name string `json:"name"`
+	Kurz string `json:"kurz"`
 }
 
 // Frage repräsentiert eine einzelne Frage im Test, einschließlich Typ, Text, Bild, Optionen und Punktwerte.
-type Frage struct {
-	ID         int
-	Typ        string // "SINGLE", "MULTI" oder "TEXT"
-	Text       string
-	Bild       string         // Dateiname, z.B. "bild.jpg"
-	Optionen   []string       // Nur für SINGLE und MULTI relevant
-	Punktwerte map[string]int // Nur für MULTI relevant
-	Punkte     int            // Gesamtpunktzahl für die Frage
-}
+type Frage = fragen.Frage
 
 type AktiveTests struct {
 	Schueler      string
+	Kurz          string
 	SessionID     string
 	TestBeginn    time.Time
 	InBearbeitung bool
+}
+
+type gespeicherteAbgabe struct {
+	Name        string           `json:"name"`
+	Kurz        string           `json:"kurz"`
+	Zeitstempel string           `json:"Zeitstempel"`
+	Antworten   []fragen.Antwort `json:"antworten"`
 }
 
 // TestDaten enthält die Testeinstellungen und die Liste der Fragen.
@@ -215,7 +218,7 @@ func handleStartTest(w http.ResponseWriter, r *http.Request) {
 	// JSON-Daten aus dem Request-Body auslesen
 	var req LoginRequest
 	err := json.NewDecoder(r.Body).Decode(&req)
-	if err != nil || req.Name == "" {
+	if err != nil || strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Kurz) == "" {
 		http.Error(w, "Ungültige Daten", http.StatusBadRequest)
 		return
 	}
@@ -230,6 +233,7 @@ func handleStartTest(w http.ResponseWriter, r *http.Request) {
 
 	aktiverTest := AktiveTests{
 		Schueler:   req.Name,
+		Kurz:       strings.TrimSpace(req.Kurz),
 		SessionID:  sessionID,
 		TestBeginn: time.Now(),
 	}
@@ -329,6 +333,7 @@ func handleSubmit(w http.ResponseWriter, r *http.Request) {
 	name := aktiverTest.Schueler
 	testBeginn := aktiverTest.TestBeginn
 	ende := time.Now()
+	zeitstempel := ende.Format(time.DateTime)
 	dauer := ende.Sub(testBeginn).Truncate(time.Second)
 	IP := getClientIP(r)
 
@@ -336,8 +341,9 @@ func handleSubmit(w http.ResponseWriter, r *http.Request) {
 	var csv strings.Builder
 	autoPunkte := 0
 	maxAutoPunkte := 0
+	uebersichtAntworten := make([]fragen.Antwort, 0, len(testdaten.Fragen))
 
-	csv.WriteString(fmt.Sprintf("%s; %s; %s; %s; %s;", name, IP, testBeginn.Format(time.DateTime), ende.Format(time.DateTime), dauer))
+	csv.WriteString(fmt.Sprintf("%s; %s; %s; %s; %s; %s;", name, aktiverTest.Kurz, IP, testBeginn.Format(time.DateTime), zeitstempel, dauer))
 
 	bericht.WriteString("\n\n================================================================================\n")
 	bericht.WriteString(fmt.Sprintf("NAME:   %s\nBEGINN: %s\nENDE:   %s\nDAUER:  %s\nIP:     %s\n", name, testBeginn.Format(time.DateTime), ende.Format(time.DateTime), dauer, IP))
@@ -356,23 +362,37 @@ func handleSubmit(w http.ResponseWriter, r *http.Request) {
 			maxAutoPunkte += frage.Punkte
 			autoPunkte += punkte
 			bericht.WriteString(fmt.Sprintf("Frage %d (SINGLE): %d / %d Pkt\n", i+1, punkte, frage.Punkte))
+			uebersichtAntworten = append(uebersichtAntworten, fragen.Antwort{FrageIndex: i, Gegeben: []string{gegebeneAntwort}, Punkte: punkte})
 		case "MULTI":
 			punkte := bewerteAntworten(frage, gegebeneAntworten)
 			csv.WriteString(fmt.Sprintf("%d;", punkte))
 			maxAutoPunkte += frage.Punkte
 			autoPunkte += punkte
 			bericht.WriteString(fmt.Sprintf("Frage %d (MULTI): %d / %d Pkt\n", i+1, punkte, frage.Punkte))
+			uebersichtAntworten = append(uebersichtAntworten, fragen.Antwort{FrageIndex: i, Gegeben: gegebeneAntworten, Punkte: punkte})
 		default:
 			// Bei Textfragen speichern wir den Text zur manuellen Bewertung
 			csv.WriteString(";") // Textfragen werden nicht automatisch bewertet
 			bericht.WriteString(fmt.Sprintf("Frage %d (TEXT, max %d Pkt):\n", i+1, frage.Punkte))
 			bericht.WriteString(fmt.Sprintf(">> ANTWORT: \n%s\n", textMaxWidth(gegebeneAntwort, 80)))
+			uebersichtAntworten = append(uebersichtAntworten, fragen.Antwort{FrageIndex: i, Text: gegebeneAntwort})
 		}
 	}
 	csv.WriteString("\n") // Zeilenumbruch am Ende der Zeile im CSV
 	bericht.WriteString("================================================================================\n")
 	bericht.WriteString(fmt.Sprintf("AUTO-WERTUNG: %d / %d Punkte\n", autoPunkte, maxAutoPunkte))
 	bericht.WriteString("================================================================================\n")
+
+	if err := speichereAbgabe(gespeicherteAbgabe{Name: name, Kurz: aktiverTest.Kurz, Zeitstempel: zeitstempel, Antworten: uebersichtAntworten}); err != nil {
+		mutex.Lock()
+		if index, gefunden := sucheAktivenTest(sessionID); gefunden {
+			testdaten.aktiveTests[index].InBearbeitung = false
+		}
+		mutex.Unlock()
+		log.Printf("Fehler beim Speichern der strukturierten Abgabe von %s: %v", name, err)
+		http.Error(w, "Die Antworten konnten nicht gespeichert werden. Bitte wende dich an die Lehrkraft.", http.StatusInternalServerError)
+		return
+	}
 
 	if err := speichereErgebnis(bericht.String(), csv.String()); err != nil {
 		mutex.Lock()
@@ -451,13 +471,35 @@ func bewerteAntworten(frage Frage, antworten []string) int {
 	return punkte
 }
 
-// ladeFragen liest die Fragen aus der angegebenen Datei ein und gibt sie als Slice von Frage-Strukturen zurück.
+// ladeFragen verwendet das eigenständige Fragen-Paket und übernimmt die Testeinstellungen.
+func ladeFragen(filename string) ([]Frage, error) {
+	test, err := fragen.ParseDatei(filterDateiname(filename))
+	if err != nil {
+		return nil, err
+	}
+	testdaten.Titel = test.Titel
+	testdaten.TestDauerMinuten = test.TestDauerMinuten
+	testdaten.Zurueck = test.Zurueck
+
+	var csv strings.Builder
+	csv.WriteString(fmt.Sprintf("Aaallerbeste; ; %s; %s; %s; 0s;", getIP(), time.Now().Format(time.DateTime), time.Now().Format(time.DateTime)))
+	for _, frage := range test.Fragen {
+		csv.WriteString(fmt.Sprintf("%d;", frage.Punkte))
+	}
+	csv.WriteString("\n")
+	if err := speichereErgebnis("", csv.String()); err != nil {
+		return nil, fmt.Errorf("Punktzahlen konnten nicht gespeichert werden: %w", err)
+	}
+	return test.Fragen, nil
+}
+
+// ladeFragenLegacy ist die frühere interne Implementierung und wird nur noch als Vergleichsimplementierung geführt.
 // Die Datei sollte im Format "Typ|Fragetext|Bild|Optionen|Punktwerte" vorliegen, wobei Typ "SINGLE", "MULTI" oder "TEXT" sein kann.
 // Kommentare in der Datei beginnen mit "#" und werden ignoriert. Testeinstellungen können mit "!" angegeben werden.
 // Die Punktwerte für MULTI-Fragen werden im Format "A=1;B=0;C=-1" angegeben.
 // Die Funktion gibt einen Fehler zurück, wenn die Datei nicht gelesen werden kann oder das Format ungültig ist.
 // Die Funktion speichert auch die Punktzahlen in einer CSV-Datei, die den Namen der Ergebnisdatei hat.
-func ladeFragen(filename string) ([]Frage, error) {
+func ladeFragenLegacy(filename string) ([]Frage, error) {
 	data, err := os.ReadFile(filterDateiname(filename))
 	if err != nil {
 		return nil, err
@@ -467,7 +509,7 @@ func ladeFragen(filename string) ([]Frage, error) {
 
 	var result []Frage
 	var csv strings.Builder
-	csv.WriteString(fmt.Sprintf("Aaallerbeste; %s; %s; %s; 0s;", getIP(), time.Now().Format(time.DateTime), time.Now().Format(time.DateTime))) // Headerzeile für CSV-Datei
+	csv.WriteString(fmt.Sprintf("Aaallerbeste; ; %s; %s; %s; 0s;", getIP(), time.Now().Format(time.DateTime), time.Now().Format(time.DateTime))) // Headerzeile für CSV-Datei
 
 	var fragenCounter int = 0
 
@@ -651,6 +693,24 @@ func speichereErgebnis(bericht string, csv string) error {
 		}
 	}
 	return nil
+}
+
+func speichereAbgabe(abgabe gespeicherteAbgabe) error {
+	data, err := json.Marshal(abgabe)
+	if err != nil {
+		return err
+	}
+	mutex.Lock()
+	defer mutex.Unlock()
+	f, err := os.OpenFile(filterDateiname(testdaten.Ergebnisdatei+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // *******************************************

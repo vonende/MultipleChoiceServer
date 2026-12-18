@@ -28,6 +28,28 @@ Windows:
 ```
 Ohne die Flags "in" und "out" wird der erste Parameter immer als Fragendatei interpretiert.
 
+## Fragen-Paket und E-Mail-Auswertung
+
+Das Unterpaket `fragen` enthält den Parser für die Fragendatei sowie Funktionen für Text- und HTML-Auswertungen und den Versand über SMTP. Schüler melden sich zusätzlich mit ihrem Kürzel an; die Empfängeradresse wird aus `<Kürzel>@barnim-gym.de` gebildet.
+
+Der Testserver versendet keine E-Mails. Dafür gibt es die eigene Lehrer-App `lehrer-mail`. Nach den Testabgaben schreibt der Server die strukturierten Daten standardmäßig in `Ergebnisse.jsonl` und die Punktdaten in `Ergebnisse.csv`. Beide Dateien erhalten für eine Abgabe denselben Zeitstempel; das Kürzel wird ebenfalls in beiden Dateien geführt.
+
+Vor dem Versand:
+
+1. Kopiere `mail.json.example` nach `mail.json` und trage SMTP-Zugangsdaten ein.
+2. Passe bei Bedarf `fragen_datei` und `abgaben_datei` an.
+3. Lege `mail.json` ins Verzeichnis der ausführbaren App (bei `go run` ins aktuelle Projektverzeichnis) und starte die App ohne Konfigurationsnamen:
+
+```bash
+go run ./lehrer-mail
+```
+
+Die Konfiguration wird automatisch gesucht. Dafür muss genau eine JSON-Konfigurationsdatei in diesem Verzeichnis liegen; Dateien mit der Endung `.json.example` werden ignoriert. Die Angabe `-config /pfad/datei.json` bleibt optional möglich.
+
+Die Konfiguration enthält Serveradresse und Port (`addr`), SMTP-Host (`host`), optional Benutzername und Passwort, Absender (`from`), Format (`text` oder `html`) sowie die Pfade zu Fragen- und Abgabedatei. Relative Pfade werden relativ zur Konfigurationsdatei ausgewertet.
+
+Vor dem E-Mail-Versand gleicht die Lehrer-App jeden JSON-Datensatz über Kürzel und Zeitstempel mit der CSV-Datei ab. Enthält die CSV für eine Frage eine Punktzahl, wird diese in den entsprechenden JSON-Antwortdatensatz übernommen. Ohne eindeutigen CSV-Abgleich wird kein Versand für diesen Datensatz durchgeführt.
+
 Gültige Zeichen für Dateinamen und Pfade sind:
 
 a-z A-Z 0-9 - _ / \ . ä Ä ö Ö ü Ü ß ( ) Space
